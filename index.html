@@ -147,7 +147,7 @@ button.sm{padding:6px 12px;min-height:36px;font-size:14px}
 </div>
 <div id="menu">
   <div class="panel" id="mainP">
-    <h1>Ragdoll Yard</h1><div style="font-size:12px;opacity:.6;margin:-6px 0 8px;letter-spacing:.08em">VERSION 7 &middot; MONSTERS UPDATE (Stalker, Butcher, Brute)</div>
+    <h1>Ragdoll Yard</h1><div style="font-size:12px;opacity:.6;margin:-6px 0 8px;letter-spacing:.08em">VERSION 8 &middot; MONSTERS UPDATE (Stalker, Butcher, Brute)</div>
     <p>A first-person physics shooter at sundown. Every body is a jointed ragdoll that can be shot apart: limbs come off at the joint, exposing bone and muscle, with tendons that stretch and snap.</p>
     <div class="modes">
       <button class="mode" data-m="sandbox"><i>Free play</i><b>Sandbox</b><span>Every weapon, unlimited ammo. Spawn civilians, hostiles, crates and explosive barrels, or start endless waves.</span></button>
@@ -158,7 +158,7 @@ button.sm{padding:6px 12px;min-height:36px;font-size:14px}
     <div class="mp"><h2>Play with friends</h2>
       <div class="row"><input id="nm" maxlength="14" placeholder="Your name" aria-label="Your name"><button id="hostB">Host a game</button></div>
       <div class="row"><input id="codeIn" maxlength="5" placeholder="Code" aria-label="Room code"><button id="joinB" class="ghost">Join game</button></div>
-      <p class="note" id="mpMsg">Up to 6 players. Everyone opens this same page; the host shares a 5-letter code.</p></div>
+      <p class="note" id="mpMsg">Up to 6 players. Everyone opens this same page; the host shares a 5-letter code.</p><details id="relayD"><summary>Can't connect from another house or school network?</summary><p class="note">Some networks block computers from linking directly. A free relay fixes it: sign up at metered.ca, open TURN Server, and copy the credentials link (it starts with https:// and ends with apiKey=...). Paste it here on <b>both</b> computers.</p><div class="row"><input id="relayIn" placeholder="Relay link (optional)" aria-label="Relay link" style="flex:1"><button id="relayB" class="ghost">Save</button></div></details></div>
     <details><summary>Controls</summary>
       <div class="keys">
         <div>Move / sprint / jump<kbd>WASD · Shift · Space</kbd></div>
@@ -181,7 +181,7 @@ button.sm{padding:6px 12px;min-height:36px;font-size:14px}
   <div class="panel" id="lobbyP" hidden>
     <h1>Lobby</h1>
     <p>Room code<span class="code" id="codeOut"></span><button id="copyB" class="ghost sm">Copy</button><br><span class="note">Friends open this same page, type the code and press Join game.</span></p>
-    <div class="plist" id="plist"></div>
+    <div class="plist" id="plist"></div><p class="note" id="lobbyWarn" style="color:#ffb27a"></p>
     <div id="hostOpts">
       <div class="modes"><button class="mode lm" data-lm="sandbox"><b>Sandbox</b><span></span></button><button class="mode lm m2" data-lm="royale"><b>Survival royale</b><span></span></button><button class="mode lm m3" data-lm="mimic"><b>Mimic</b><span></span></button></div>
       <div class="row"><button id="startB">Start round</button><button id="lgore" class="ghost">Gore: full</button></div>
@@ -1842,33 +1842,43 @@ function mpMsg(t){$('mpMsg').textContent=t}
 function genCode(){const A='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';let s='';for(let i=0;i<5;i++)s+=A[Math.random()*A.length|0];return s}
 function myName(){const v=($('nm').value||'').trim().replace(/[^\w \-]/g,'').slice(0,14)||'Player';try{localStorage.setItem('ry_name',v)}catch(e){}return v}
 const PEER_OPTS={host:'0.peerjs.com',port:443,secure:true,path:'/',debug:1,config:{iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'},{urls:'stun:global.stun.twilio.com:3478'}]}};
+const BASE_ICE=PEER_OPTS.config.iceServers.slice();let RELAY_ICE=null;
+function relayLink(){try{return localStorage.getItem('ry_relay')||''}catch(e){return ''}}
+async function loadIce(){const l=relayLink().trim();if(!l){RELAY_ICE=null;PEER_OPTS.config.iceServers=BASE_ICE.slice();return}
+  if(!RELAY_ICE){try{let v;if(l[0]==='['||l[0]==='{')v=JSON.parse(l);else{const r=await fetch(l);v=await r.json()}if(v&&!Array.isArray(v))v=v.iceServers||[v];RELAY_ICE=Array.isArray(v)?v.filter(x=>x&&x.urls):null}catch(e){RELAY_ICE=null}}
+  PEER_OPTS.config.iceServers=BASE_ICE.concat(RELAY_ICE||[]);return !!(RELAY_ICE&&RELAY_ICE.length)}
 const rid=()=>Math.random().toString(36).slice(2,10),RETRY=['server-error','network','socket-error','socket-closed','unavailable-id'];
 const errText=e=>(e&&(e.type||'error'))+(e&&e.message?': '+String(e.message).slice(0,80):'');
-function hostGame(attempt=0){if(!window.Peer)return mpMsg('The multiplayer library did not load. Check your connection and reload.');if(NET.peer)return;initAudio();NET.name=myName();const code=genCode();mpMsg(attempt?'Connection server busy, retrying ('+(attempt+1)+'/4)…':'Creating a room…');
+function hostGame(attempt=0,ready){if(!ready&&window.Peer&&!NET.peer&&relayLink().trim()){mpMsg('Creating a room…');loadIce().then(()=>hostGame(attempt,1));return}if(!window.Peer)return mpMsg('The multiplayer library did not load. Check your connection and reload.');if(NET.peer)return;initAudio();NET.name=myName();const code=genCode();mpMsg(attempt?'Connection server busy, retrying ('+(attempt+1)+'/4)…':'Creating a room…');
   const peer=new Peer('ragyard-v1-'+code,PEER_OPTS);NET.peer=peer;
   peer.on('open',()=>{NET.on=true;NET.host=true;NET.id=0;NET.code=code;NET.nextId=0;NET.inRound=false;NET.pl=new Map([[0,{id:0,name:NET.name,active:true,kills:0,st:{x:0,y:0,z:0,yaw:0,pitch:0,hs:0,cr:0,w:0}}]]);mpMsg('');broadcastRoster();showLobby()});
-  peer.on('connection',c=>{const id=++NET.nextId;
+  peer.on('connection',c=>{const id=++NET.nextId;setTimeout(()=>{if(!c.open&&NET.peer===peer&&NET.host){const nm=String((c.metadata&&c.metadata.name)||'A player').replace(/[^\w \-]/g,'').slice(0,14);{const t=nm+' tried to join, but your networks blocked the link. Set up the free relay (tip on the main menu) on both computers.';feedLocal(t);try{$('lobbyWarn').textContent=t}catch(e){}}}},20000);
     c.on('open',()=>{if(NET.pl.size>=6){try{c.send({t:'full'})}catch(e){}setTimeout(()=>c.close(),500);return}
       const name=String((c.metadata&&c.metadata.name)||'Player').replace(/[^\w \-]/g,'').slice(0,14)||'Player';
       NET.pl.set(id,{id,name,conn:c,active:false,kills:0,hp:100,maxHp:100,dead:true,st:{x:0,y:0,z:0,yaw:0,pitch:0,hs:0,cr:0,w:0}});
       try{c.send({t:'w',id,gore:GORE?1:0})}catch(e){}broadcastRoster();if(NET.inRound)feedMsg(name+' is waiting for the next round');else feedLocal(name+' joined')});
     c.on('data',d=>hostRecv(id,d));c.on('close',()=>dropPlayer(id));c.on('error',()=>dropPlayer(id))});
-  peer.on('error',e=>{if(NET.on)return;try{peer.destroy()}catch(x){}NET.peer=null;if(RETRY.includes(e.type)&&attempt<3){setTimeout(()=>hostGame(attempt+1),1200*(attempt+1));return}mpMsg('Could not create a room ('+errText(e)+'). The free connection server may be busy; try again in a minute.')});
+  peer.on('error',e=>{if(NET.on)return;try{peer.destroy()}catch(x){}NET.peer=null;if(RETRY.includes(e.type)&&attempt<3){setTimeout(()=>hostGame(attempt+1,1),1200*(attempt+1));return}mpMsg('Could not create a room ('+errText(e)+'). The free connection server may be busy; try again in a minute.')});
   peer.on('disconnected',()=>{try{if(!peer.destroyed)peer.reconnect()}catch(e){}})}
 function dropPlayer(id){const p=NET.pl.get(id);if(!p)return;NET.pl.delete(id);const n=AV.get(id);if(n){removeBody(n.b);AV.delete(id)}if(p.active&&NET.inRound)feedMsg(p.name+' left');broadcastRoster()}
-function joinGame(attempt=0){if(!window.Peer)return mpMsg('The multiplayer library did not load. Check your connection and reload.');if(NET.peer)return;const code=($('codeIn').value||'').trim().toUpperCase();
+function joinGame(attempt=0,ready){if(!ready&&window.Peer&&!NET.peer&&relayLink().trim()){mpMsg('Connecting…');loadIce().then(()=>joinGame(attempt,1));return}if(!window.Peer)return mpMsg('The multiplayer library did not load. Check your connection and reload.');if(NET.peer)return;const code=($('codeIn').value||'').trim().toUpperCase();
   if(!/^[A-Z0-9]{5}$/.test(code))return mpMsg('Enter the 5-character room code from the host.');initAudio();NET.name=myName();mpMsg(attempt?'Connection server busy, retrying ('+(attempt+1)+'/4)…':'Connecting…');
-  const peer=new Peer('ragyard-v1-c-'+rid(),PEER_OPTS);NET.peer=peer;let opened=false;
-  const to=setTimeout(()=>{if(!opened&&NET.peer===peer){try{peer.destroy()}catch(x){}NET.peer=null;mpMsg('Timed out reaching the host. Check the code, make sure the host is still in the lobby, and try again.')}},20000);
-  peer.on('open',()=>{const c=peer.connect('ragyard-v1-'+code,{reliable:true,serialization:'json',metadata:{name:NET.name}});NET.conn=c;
+  const peer=new Peer('ragyard-v1-c-'+rid(),PEER_OPTS);NET.peer=peer;let opened=false,sig=false,iceBad=false;
+  const fail=m=>{if(opened||NET.peer!==peer)return;clearTimeout(to);try{peer.destroy()}catch(x){}NET.peer=null;mpMsg(m)};
+  const blocked=()=>'Found the host, but the two computers could not link up. Their networks are blocking a direct connection (common on school, work and some home Wi-Fi). Add a free relay under "Can\'t connect from another house or school network?" on both computers'+(RELAY_ICE?' (a relay is set, so check the link is right)':'')+', or try both computers on the same Wi-Fi.';
+  const to=setTimeout(()=>fail(!sig?'Could not reach the connection server. Your network may block it; try another network, or try again in a minute.':blocked()),25000);
+  peer.on('open',()=>{sig=true;mpMsg('Reaching the host…');const c=peer.connect('ragyard-v1-'+code,{reliable:true,serialization:'json',metadata:{name:NET.name}});NET.conn=c;
+    const watch=()=>{if(opened||NET.peer!==peer)return;const pc=c.peerConnection;if(pc){if(pc.iceConnectionState==='checking')mpMsg('Linking to the host…');if(pc.iceConnectionState==='failed')return fail(blocked())}setTimeout(watch,500)};setTimeout(watch,500);
     c.on('open',()=>{opened=true;clearTimeout(to);NET.on=true;NET.host=false;NET.code=code;NET.pl=new Map();NET.inRound=false;NET.lobby={list:[],code,mode:'sandbox',gore:1,inRound:0};mpMsg('');showLobby()});
     c.on('data',cliRecv);c.on('close',()=>{if(NET.on)leftNet('The host closed the game.')})});
   peer.on('error',e=>{if(NET.on){if(e.type==='peer-unavailable'||e.type==='network')leftNet('Lost the connection to the host.');return}clearTimeout(to);try{peer.destroy()}catch(x){}NET.peer=null;
-    if(RETRY.includes(e.type)&&attempt<3){setTimeout(()=>joinGame(attempt+1),1200*(attempt+1));return}
+    if(RETRY.includes(e.type)&&attempt<3){setTimeout(()=>joinGame(attempt+1,1),1200*(attempt+1));return}
     mpMsg(e.type==='peer-unavailable'?'No game found with that code. Check it with the host.':'Could not connect ('+errText(e)+'). The free connection server may be busy; try again in a minute.')})}
 function leaveNet(){const pr=NET.peer;try{if(NET.conn)NET.conn.close();for(const p of NET.pl.values())if(p.conn)p.conn.close()}catch(e){}Object.assign(NET,{on:false,host:false,peer:null,conn:null,id:0,inRound:false,paused:false,lobby:null,mim:false,pl:new Map([[0,{id:0,name:'You',active:true,kills:0,st:{x:0,y:0,z:0,yaw:0,pitch:0,hs:0,cr:0,w:0}}]])});
   try{pr&&pr.destroy()}catch(e){}running=false;ending=false;try{document.exitPointerLock()}catch(e){}toMain()}
 function leftNet(msg){leaveNet();mpMsg(msg)}
+try{$('relayIn').value=relayLink();if(relayLink())$('relayD').open=true}catch(e){}
+$('relayB').addEventListener('click',async()=>{const v=$('relayIn').value.trim();try{localStorage.setItem('ry_relay',v)}catch(e){}RELAY_ICE=null;if(!v){loadIce();return mpMsg('Relay removed.')}mpMsg('Checking relay…');const ok=await loadIce();mpMsg(ok?'Relay saved and working. Use it on the other computer too.':'That relay link did not work. Copy the full credentials link from metered.ca and try again.')});
 $('hostB').addEventListener('click',()=>hostGame());$('joinB').addEventListener('click',()=>joinGame());$('codeIn').addEventListener('keydown',e=>{if(e.key==='Enter')joinGame()});
 $('startB').addEventListener('click',hostStart);$('leaveB').addEventListener('click',leaveNet);$('leave2').addEventListener('click',leaveNet);$('lobbyB').addEventListener('click',showLobby);
 $('copyB').addEventListener('click',()=>{try{navigator.clipboard.writeText(NET.code).then(()=>toast('Code copied'),()=>{})}catch(e){}});
